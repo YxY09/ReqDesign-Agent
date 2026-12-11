@@ -10,7 +10,7 @@
  *
  * The mock verdicts are constructed to reflect what a well-behaved judge would
  * extract from each mutant's on-disk artifacts (under benchmark/mutants).
- * Each mutant's `expected_scores.json` pins the expected per-obligation cap and
+ * The checked-in expectations pin the expected per-obligation cap and
  * the primary sub-score that must drop.
  *
  * NOTE: a real-LLM smoke variant is intentionally NOT asserted here (non-
@@ -18,7 +18,6 @@
  * acceptance gate per the plan.
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { judgeAgainstGold, type ObligationVerdict } from "../src/benchmark/qualityJudge.js";
@@ -117,15 +116,20 @@ function verdictAll(override: VerdictMap): VerdictMap {
   return out;
 }
 
-/** Load a mutant's expected_scores.json. */
-function expected(mutantId: string): {
-  expected_per_obligation: Record<string, { max_score: number }>;
-  expected_quality_direction: Record<string, string>;
-} {
-  return JSON.parse(
-    readFileSync(join("benchmark", "mutants", mutantId, "expected_scores.json"), "utf8"),
-  );
-}
+/** Stable score caps for the checked-in mutant inputs. */
+const EXPECTED_SCORE_CAPS: Record<string, Readonly<Record<string, number>>> = {
+  M1_shallow_coverage: {
+    "C-001": 1, "C-002": 1, "C-003": 1, "C-004": 1, "C-005": 1,
+    "F-006": 1, "F-002": 2,
+    "X-002": 1, "X-001": 1, "X-003": 1, "X-004": 1, "X-005": 1,
+  },
+  M3_missing_exception: {
+    "C-001": 3, "C-002": 3, "C-003": 3, "C-004": 3, "C-005": 3,
+    "F-006": 3, "F-002": 3,
+    "X-002": 1, "X-001": 1, "X-003": 1, "X-004": 1, "X-005": 1,
+  },
+  M5_wrong_design_decision: { "C-002": 1 },
+};
 
 // ---------------------------------------------------------------------------
 // Baseline: a clean artifact set should score high everywhere.
@@ -156,7 +160,7 @@ describe("mutant discrimination — clean baseline", () => {
  */
 describe("M1 shallow_coverage", () => {
   it("collapses coverage & depth and respects each obligation's expected cap", async () => {
-    const exp = expected("M1_shallow_coverage");
+    const caps = EXPECTED_SCORE_CAPS.M1_shallow_coverage;
     const overrides: VerdictMap = {};
     for (const id of GOLD_IDS) overrides[id] = SHALLOW; // all shallow
     const { verdicts, quality } = await judgeAgainstGold(
@@ -166,7 +170,7 @@ describe("M1 shallow_coverage", () => {
     );
     // Every verdict respects its expected per-obligation cap.
     for (const v of verdicts) {
-      expect(v.score).toBeLessThanOrEqual(exp.expected_per_obligation[v.obligation_id].max_score);
+      expect(v.score).toBeLessThanOrEqual(caps[v.obligation_id]);
     }
     // Primary drop: gold_obligation_coverage must be LOW (all obligations at
     // score 1 ⇒ 1/3 ≈ 33.3).
@@ -214,7 +218,7 @@ describe("M2 fake_traceability", () => {
  */
 describe("M3 missing_exception", () => {
   it("drops design_depth / coverage for exception obligations only", async () => {
-    const exp = expected("M3_missing_exception");
+    const caps = EXPECTED_SCORE_CAPS.M3_missing_exception;
     const overrides: VerdictMap = {};
     for (const id of GOLD_IDS) {
       const o = GOLD.obligations.find((x) => x.id === id)!;
@@ -227,7 +231,7 @@ describe("M3 missing_exception", () => {
     );
     // Exception obligations capped at 1; others full.
     for (const v of verdicts) {
-      expect(v.score).toBeLessThanOrEqual(exp.expected_per_obligation[v.obligation_id].max_score);
+      expect(v.score).toBeLessThanOrEqual(caps[v.obligation_id]);
     }
     // design_depth must be strictly lower than the all-FULL baseline (100),
     // because the two exception obligations now have no handling flags.
@@ -271,7 +275,7 @@ describe("M4 hallucinated_test", () => {
  */
 describe("M5 wrong_design_decision", () => {
   it("scores a contradicting rule ≤ 1 even though a rule exists", async () => {
-    const exp = expected("M5_wrong_design_decision");
+    const caps = EXPECTED_SCORE_CAPS.M5_wrong_design_decision;
     const overrides: VerdictMap = {
       "C-002": {
         score: 1,
@@ -292,7 +296,7 @@ describe("M5 wrong_design_decision", () => {
       { requirement_source: "r", designPath: "__missing__", testsPath: "__missing__" },
     );
     const c002 = verdicts.find((v) => v.obligation_id === "C-002")!;
-    expect(c002.score).toBeLessThanOrEqual(exp.expected_per_obligation["C-002"].max_score);
+    expect(c002.score).toBeLessThanOrEqual(caps["C-002"]);
     expect(c002.score).toBe(1);
     // Coverage drops below the clean baseline (one obligation at 1 vs 3).
     expect(quality.gold_obligation_coverage!).toBeLessThan(100);

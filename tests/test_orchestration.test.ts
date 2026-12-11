@@ -376,7 +376,10 @@ describe("AgentOrchestrator decisions", () => {
     expect(decision.action).not.toBe("replan");
   });
 
-  it("routes analyze upstream issues to replan, not repair", async () => {
+  it.each([
+    { severity: "major", passed: true, expectedAction: "finish" },
+    { severity: "blocker", passed: false, expectedAction: "repair" },
+  ] as const)("handles an upstream $severity in current final review with $expectedAction", async ({ severity, passed, expectedAction }) => {
     const coordinator = new AgentOrchestrator(null, new BudgetManager(undefined));
     const state = new WorkflowState();
     state.requirementText = "requirement";
@@ -395,10 +398,10 @@ describe("AgentOrchestrator decisions", () => {
     state.markTaskStatus("analyze-1", "completed");
     state.addVerdict(
       createVerdict({
-        passed: true,
+        passed,
         issues: [
           createIssue({
-            severity: "major",
+            severity,
             scope: "upstream",
             targetTaskId: "analyze-1",
             targetTaskType: "analyze",
@@ -414,9 +417,8 @@ describe("AgentOrchestrator decisions", () => {
     );
 
     const decision = await coordinator.decide(state, makeMailbox());
-    // Upstream-scoped analyze issues should still escalate to replan,
-    // not attempt local repair.
-    expect(decision.action).toBe("replan");
+    expect(decision.action).toBe(expectedAction);
+    if (decision.action === "repair") expect(decision.taskId).toBe("analyze-1");
   });
 
   it("accepts output when local final review repair budget is exhausted with no blockers", async () => {
