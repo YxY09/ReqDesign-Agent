@@ -79,6 +79,53 @@ function mockFactory(): { factory: RuntimeFactory; count: () => number } {
   };
 }
 
+/**
+ * Factory whose `run()` produces a sanity-failing state for the named case ids
+ * (dangling entity over a full artifact set, mirroring the invalid-run test
+ * above) and a well-formed state for the rest. Records each invocation's case
+ * id so tests can assert exactly which cases were (re-)executed.
+ */
+function mixedFactory(
+  failCaseIds: ReadonlySet<string>,
+): { factory: RuntimeFactory; calls: string[] } {
+  const calls: string[] = [];
+  const goodState = {
+    requirementJson: { entities: [{ name: "User" }] },
+    diagrams: {
+      class_diagram: "classDiagram\n  class User",
+      activity_diagram: "flowchart TD\n  A[开始] --> B{判断}",
+      state_diagram: "stateDiagram-v2\n  [*] --> Open\n  Open --> [*]",
+    },
+    getMajorPendingTaskIds: () => [],
+    finalReviewPassed: true,
+    persisted: true,
+    qualityStatus: "passed",
+    reviewResult: {},
+  };
+  const badState = {
+    requirementJson: { entities: [{ name: "Phantom" }] },
+    diagrams: { class_diagram: "classDiagram\n  class Real" },
+    getMajorPendingTaskIds: () => [],
+    finalReviewPassed: true,
+    persisted: true,
+    qualityStatus: "passed",
+    reviewResult: {},
+  };
+  return {
+    calls,
+    factory: () => ({
+      run: (_goal: string, inputPath: string, outputDir: string) => {
+        const caseId = (inputPath.split(/[\\/]/).pop() ?? "").replace(/\.md$/i, "");
+        calls.push(caseId);
+        const state = failCaseIds.has(caseId) ? badState : goodState;
+        writeArtifactSet(outputDir, state.diagrams);
+        return Promise.resolve(state);
+      },
+      cancel: () => {},
+    }),
+  };
+}
+
 describe("BenchmarkRunnerV2 — dev mode", () => {
   it("runs each case once and writes the v2 result tree", async () => {
     const casesDir = join(root, "cases");
@@ -290,6 +337,63 @@ describe("BenchmarkRunnerV2 — resume", () => {
         benchmarkId: "latest",
       }),
     ).rejects.toThrow(/latest.*未找到/);
+  });
+});
+
+describe("BenchmarkRunnerV2 — only-failed resume", () => {
+  it("--resume --only-failed re-runs the failed case; plain --resume still skips it", async () => {
+    const casesDir = join(root, "cases");
+    const goldDir = join(root, "gold");
+    seedCases(casesDir, goldDir, ["good", "bad"]);
+
+    // Pass 1: initial run — "bad" fails the sanity gate, "good" is valid.
+    const first = mixedFactory(new Set(["bad"]));
+    const runner1 = new BenchmarkRunnerV2(new AgentConfig(), casesDir, goldDir, first.factory);
+    const report1 = await runner1.run({
+      mode: "dev",
+      numRuns: 1,
+      resume: false,
+      onlyFailed: false,
+      resultsBaseDir: root,
+    });
+    const bid = report1.metadata.benchmark_id;
+    expect([...first.calls].sort()).toEqual(["bad", "good"]);
+    const resultOf = (caseId: string): { status: string } =>
+      JSON.parse(readFileSync(join(root, bid, "cases", caseId, "run_0", "result.json"), "utf8"));
+    expect(resultOf("bad").status).toBe("invalid");
+    expect(resultOf("good").status).toBe("valid");
+
+    // Pass 2: plain --resume skips every completed run — including the
+    // invalid one (documented plain-resume behavior, must be preserved).
+    const second = mixedFactory(new Set());
+    const runner2 = new BenchmarkRunnerV2(new AgentConfig(), casesDir, goldDir, second.factory);
+    const report2 = await runner2.run({
+      mode: "dev",
+      numRuns: 1,
+      resume: true,
+      onlyFailed: false,
+      resultsBaseDir: root,
+      benchmarkId: bid,
+    });
+    expect(report2.metadata.benchmark_id).toBe(bid);
+    expect(second.calls).toEqual([]);
+
+    // Pass 3: --resume --only-failed must actually RETRY the failed case —
+    // README promises "续跑时只跑上次失败的 case". The retry mock no longer
+    // fails, so run_0/result.json flips to valid on disk.
+    const third = mixedFactory(new Set());
+    const runner3 = new BenchmarkRunnerV2(new AgentConfig(), casesDir, goldDir, third.factory);
+    const report3 = await runner3.run({
+      mode: "dev",
+      numRuns: 1,
+      resume: true,
+      onlyFailed: true,
+      resultsBaseDir: root,
+      benchmarkId: bid,
+    });
+    expect(report3.metadata.benchmark_id).toBe(bid);
+    expect(third.calls).toEqual(["bad"]);
+    expect(resultOf("bad").status).toBe("valid");
   });
 });
 
