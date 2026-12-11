@@ -114,7 +114,8 @@ describe("gold contracts — source_span is a verbatim substring of the case .md
   // joining several bullets with '；') must be caught here.
   for (const { id } of COMPARE_CASES) {
     it(`${id}.json every source_span is a verbatim substring of ${id}.md`, () => {
-      const md = readFileSync(join("benchmark", "cases", `${id}.md`), "utf8");
+      const caseDirectory = id === "hospital_mgmt" ? "examples" : join("benchmark", "cases");
+      const md = readFileSync(join(caseDirectory, `${id}.md`), "utf8").replace(/\r\n/g, "\n");
       const gold = loadGoldContract(join(GOLD_DIR, `${id}.json`))!;
       for (const o of gold.obligations) {
         expect(
