@@ -58,6 +58,7 @@ import {
 import { runSanityGate, type SanityGateInput } from "./sanityGate.js";
 import {
   findCompletedRuns,
+  findInvalidRunIds,
   findLatestBenchmarkId,
   listFailedCases,
   resolveCaseScope,
@@ -214,11 +215,16 @@ export class BenchmarkRunnerV2 {
       const completedRuns = opts.resume
         ? findCompletedRuns(store.caseDir(caseId))
         : new Set<number>();
+      // --only-failed: completed-but-invalid runs are retry targets, not
+      // "done" — hand them to the skip decision so the retry actually runs.
+      const invalidRuns = opts.onlyFailed
+        ? findInvalidRunIds(store.caseDir(caseId))
+        : new Set<number>();
       for (let runId = 0; runId < numRuns; runId++) {
         if (shouldSkipRun(runId, completedRuns, {
           ...opts,
           numRuns,
-        })) {
+        }, invalidRuns)) {
           this.logger.info(`跳过已完成 run: ${caseId}/run_${runId}`);
           continue;
         }
