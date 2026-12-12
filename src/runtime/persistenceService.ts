@@ -157,7 +157,8 @@ export class PersistenceService {
 
     manager.saveSnapshot(snapshot);
     state.persisted = true;
-    state.stores.execution.setPersistStatus(state.runStatus === "running" ? "final_saved" : "partial_saved");
+    // Only the gate can promote a snapshot to a final delivery.
+    state.stores.execution.setPersistStatus("partial_saved");
     return true;
   }
 
@@ -234,11 +235,9 @@ export class PersistenceService {
     }
     this.saveReviewIfPresent(state);
     const saved = this.actionSave(state);
-    if (failures.length || reviewFailed) {
-      if (saved) state.stores.execution.setPersistStatus("partial_saved");
-      return false;
-    }
-    return saved;
+    if (!saved || failures.length || reviewFailed || state.runStatus !== "running") return false;
+    state.stores.execution.setPersistStatus("final_saved");
+    return true;
   }
 
   findDeterministicQualityGateIssues(state: WorkflowState): string[] {

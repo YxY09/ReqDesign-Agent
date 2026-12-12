@@ -4,6 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RequirementAnalyzer } from "../dist/src/generators/analyze.js";
+import { AgentConfig } from "../dist/src/config.js";
+import { LLMClient } from "../dist/src/llmClient.js";
 import { validateReview } from "../dist/src/shared/reviewValidator.js";
 import { examples, evaluate } from "./model-cases.mjs";
 
@@ -38,18 +40,20 @@ const report = {
 for (const example of examples) {
   const record = { id: example.id, input: example.input, passed: false };
   report.cases.push(record);
-  const analyzer = new RequirementAnalyzer({
-    async generateJson(prompt) {
-      record.promptHash = createHash("sha256").update(prompt).digest("hex");
-      const result = await request("/api/chat", {
-        model, messages: [{ role: "user", content: prompt }],
-        think: false, stream: false, format: "json", options,
-      });
-      record.raw = result.message.content;
-      if (result.done_reason !== "stop") throw new Error("Incomplete generation");
-      return JSON.parse(record.raw);
-    },
-  });
+  const config = new AgentConfig();
+  Object.assign(config.llm, { provider: "openai", apiKey: "local", model, baseUrl: base });
+  const client = new LLMClient(config);
+  // Only adapt the transport. Use the production JSON parser and normalization.
+  client.chat = async (messages) => {
+    record.promptHash = createHash("sha256").update(JSON.stringify(messages)).digest("hex");
+    const result = await request("/api/chat", {
+      model, messages, think: false, stream: false, format: "json", options,
+    });
+    record.raw = result.message.content;
+    if (result.done_reason !== "stop") throw new Error("Incomplete generation");
+    return record.raw;
+  };
+  const analyzer = new RequirementAnalyzer(client);
   try {
     record.analysis = await analyzer.analyze(example.input, 1, "", undefined, "");
     record.failures = evaluate(example, record.analysis);
@@ -58,6 +62,7 @@ for (const example of examples) {
     record.passed = !record.failures.length;
   } catch (error) {
     record.failures = [error.message];
+    record.error = record.raw ? "invalid-output" : "transport";
   }
   console.log(model, record.id, record.passed ? "PASS" : "FAIL", record.failures);
   writeFileSync(join(dir, "evaluation.json"), JSON.stringify(report, null, 2) + "\n");

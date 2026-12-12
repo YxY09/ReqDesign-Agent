@@ -4,7 +4,7 @@ export const examples = [
     id: "borrow-limit",
     input: "图书馆读者可以借阅图书。每位读者最多同时借阅3本书。达到上限时必须拒绝借阅并提示借阅已达上限。",
     facts: [
-      ["actors", /读者/], ["functions", /借阅/], ["entities", /图书|书籍/],
+      ["actors", /读者|^Reader$/i], ["functions", /借阅|^BorrowBook$/i], ["entities", /图书|书籍|^Book$/i],
       ["constraints", /(?:最多|上限|不超过|不得超过|不能超过|至多|≤|<=).{0,12}[3三](?!\d)/],
       ["exceptions", /上限|超限|超出/],
     ],
@@ -13,7 +13,7 @@ export const examples = [
     id: "cancel-order",
     input: "顾客可以取消订单。只有未发货的订单可以取消。订单已发货时必须拒绝取消，并提示订单已发货。",
     facts: [
-      ["actors", /顾客/], ["functions", /取消/], ["entities", /订单/],
+      ["actors", /顾客|^Customer$/i], ["functions", /取消|^CancelOrder$/i], ["entities", /订单|^Order$/i],
       ["constraints", /未发货|尚未发货/], ["exceptions", /已发货|已经发货/],
     ],
   },

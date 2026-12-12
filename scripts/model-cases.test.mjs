@@ -11,6 +11,9 @@ const good = {
 
 test("require field-level evidence for all facts, including the exact limit", () => {
   assert.deepEqual(evaluate(borrow, good), []);
+  assert.deepEqual(evaluate(borrow, { ...good, actors: [{ name: "Reader" }],
+    functions: [{ name: "BorrowBook" }], entities: [{ name: "Book" }] }), []);
+  assert.equal(evaluate(borrow, { ...good, actors: [{ name: "Student" }] }).length, 1);
   assert.equal(evaluate(borrow, { source_text: borrow.input }).length, 5);
   for (const description of ["最多30本", "至少3本", "最多2本"]) {
     const result = evaluate(borrow, { ...good, constraints: [{ description }] });
