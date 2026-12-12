@@ -26,3 +26,5 @@ jobs:
         run: npm run check
       - name: Build and copy assets
         run: npm run build
+      - name: Verify the compiled CLI offline
+        run: npm run test:cli

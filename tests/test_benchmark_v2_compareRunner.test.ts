@@ -248,7 +248,7 @@ describe("runCompare — offline with stub baseline + stub judge + stub runtime"
   }
 
   /** A stub judge that gives a fixed, higher score than the null baseline floor. */
-  function stubJudge(agentFinal: number): JudgeClient {
+  function stubJudge(): JudgeClient {
     return {
       generateJson: async () => ({
         extracted_design_evidence: ["a 50 limit check"],
@@ -264,7 +264,6 @@ describe("runCompare — offline with stub baseline + stub judge + stub runtime"
         reason: "stub full coverage",
       }),
     };
-    void agentFinal;
   }
 
   /** A stub runtime that writes a complete Agent-aligned artifact set. */
@@ -302,7 +301,7 @@ describe("runCompare — offline with stub baseline + stub judge + stub runtime"
       // baseline stub returns near-empty → judge scores it low (the stub judge
       // keys off design text, so an empty baseline design → null/low quality).
       baselineLlm: { generateJson: async () => ({ system_design: "", test_cases: [] }) },
-      judge: stubJudge(80),
+      judge: stubJudge(),
       runtimeFactory: stubRuntimeFactory(),
     });
 
@@ -334,7 +333,7 @@ describe("runCompare — offline with stub baseline + stub judge + stub runtime"
       caseId: "beta",
       skipAgent: true, // speed: we only test scoping, not the agent run
       baselineLlm: { generateJson: async () => ({ system_design: "", test_cases: [] }) },
-      judge: stubJudge(80),
+      judge: stubJudge(),
     });
 
     expect(report.cases.map((c) => c.case_id)).toEqual(["beta"]);
@@ -353,7 +352,7 @@ describe("runCompare — offline with stub baseline + stub judge + stub runtime"
       runId: "incr",
       skipAgent: true,
       baselineLlm: { generateJson: async () => ({ system_design: "design", test_cases: [{ id: "TC-1" }] }) },
-      judge: stubJudge(80),
+      judge: stubJudge(),
     });
     expect(report.cases.map((c) => c.case_id)).toEqual(["ok1"]);
 

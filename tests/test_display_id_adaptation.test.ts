@@ -1,6 +1,6 @@
 /**
  * Phase 4: Display ID adaptation tests.
- * 
+ *
  * After canonicalization, items have both `.id` (canonicalId like FUN_SEARCH_CASE)
  * and `.displayId` (like F001). Human-facing outputs (prompts, contracts, diagrams)
  * should prefer displayId; validation should accept both.

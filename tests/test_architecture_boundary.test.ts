@@ -15,7 +15,21 @@ describe("shared module boundary", () => {
     ["from a nested directory", "src/shared/nested/probe.ts", 'import "../../main.js";', [boundaryRule]],
     ["unrelated directory", "src/utils/probe.ts", 'import "../state.js";', []],
   ] as const)("%s", async (_label, filePath, source, expected) => {
-    const [result] = await linter.lintText(source, { filePath });
+    const [result] = await linter.lintText(source + "\n", { filePath });
     expect(result.messages.map(({ ruleId }) => ruleId)).toEqual(expected);
+  });
+});
+
+describe("engineering rules", () => {
+  it.each([
+    ["src/tools/probe.ts", 'import "../tui/input.js";', "no-restricted-imports"],
+    ["src/benchmark/probe.ts", 'export * from "../main.js";', "no-restricted-imports"],
+    ["src/orchestration/probe.ts", 'import "../shared/types.js";', null],
+    ["src/utils/probe.ts", "type Payload = any;", "@typescript-eslint/no-explicit-any"],
+    ["tests/probe.test.ts", "interface bad_name {}", "@typescript-eslint/naming-convention"],
+    ["tests/probe.test.ts", "debugger;", "no-debugger"],
+  ] as const)("checks %s with %s", async (filePath, source, rule) => {
+    const [result] = await linter.lintText(source + "\n", { filePath });
+    expect(result.messages.map(({ ruleId }) => ruleId)).toEqual(rule ? [rule] : []);
   });
 });

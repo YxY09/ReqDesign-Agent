@@ -50,7 +50,7 @@ export default [
     ],
   },
   {
-    files: ["src/**/*.ts"],
+    files: ["src/**/*.ts", "tests/**/*.ts"],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {
@@ -61,7 +61,43 @@ export default [
     plugins: {
       "@typescript-eslint": tseslint.plugin,
     },
-    rules: {},
+    rules: {
+      "eqeqeq": ["error", "always", { null: "ignore" }],
+      "no-async-promise-executor": "error",
+      "no-cond-assign": "error",
+      "no-constant-binary-expression": "error",
+      "no-debugger": "error",
+      "no-dupe-else-if": "error",
+      "no-duplicate-case": "error",
+      "no-eval": "error",
+      "no-new-func": "error",
+      "no-unreachable": "error",
+      "no-unsafe-finally": "error",
+      "no-unsafe-optional-chaining": "error",
+      "no-var": "error",
+      "no-trailing-spaces": "error",
+      "eol-last": ["error", "always"],
+      "@typescript-eslint/ban-ts-comment": "error",
+      "@typescript-eslint/no-non-null-asserted-optional-chain": "error",
+      "@typescript-eslint/naming-convention": ["error", {
+        selector: "typeLike", format: ["PascalCase"], leadingUnderscore: "allow",
+      }],
+    },
+  },
+  {
+    files: ["src/**/*.ts"],
+    rules: { "@typescript-eslint/no-explicit-any": "error" },
+  },
+  {
+    files: ["src/{orchestration,tools,generators,benchmark}/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          group: ["**/tui/**", "**/main.js", "**/main.ts"],
+          message: "Keep the CLI and TUI outside the core. Pass data or a WorkflowEventSink instead.",
+        }],
+      }],
+    },
   },
   {
     files: ["src/shared/**/*.ts"],
