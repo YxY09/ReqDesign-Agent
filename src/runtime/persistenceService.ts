@@ -157,7 +157,8 @@ export class PersistenceService {
 
     manager.saveSnapshot(snapshot);
     state.persisted = true;
-    state.stores.execution.setPersistStatus("final_saved");
+    // Only the gate can promote a snapshot to a final delivery.
+    state.stores.execution.setPersistStatus("partial_saved");
     return true;
   }
 
@@ -179,18 +180,6 @@ export class PersistenceService {
     state: WorkflowState,
     reason: string,
   ): boolean {
-    // 无论质量门通过与否，先保存 review result
-    if (Object.keys(state.reviewResult).length > 0) {
-      try {
-        const manager = new (this.deps.outputManagerCtor)(state.outputDir);
-        manager.saveReviewReport(formatReviewReport(state.reviewResult), state.reviewResult);
-      } catch (err) {
-        this.deps.logger.warn(
-          `Failed to save review before final gate: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-
     const consistencyIssues = this.findOutputConsistencyIssues(state);
     const deterministicIssues = consistencyIssues.length === 0
       ? this.findDeterministicQualityGateIssues(state)
@@ -229,20 +218,26 @@ export class PersistenceService {
       state.finalReviewPassed = false;
     }
 
-    // Always run actionSave: even when the quality gate failed, persisting the
-    // best-effort snapshot is preferable to leaving partial incremental writes
-    // unmerged (and summary_report.md / analysis.md unwritten). The persist
-    // status is corrected back to "partial_saved" below when the gate failed.
-    const saved = this.actionSave(state);
-    const gateFailed = consistencyIssues.length > 0 || deterministicIssues.length > 0 || reviewFailed;
-    if (gateFailed) {
-      // actionSave sets persist_status="final_saved" — downgrade to
-      // "partial_saved" so the run_summary still tells the truth: the
-      // artifacts on disk are best-effort, not gate-passed.
-      state.stores.execution.setPersistStatus("partial_saved");
-      return false;
+    // Keep the raw evaluator verdict in state.verdicts, but publish the gate's
+    // decision consistently in the review, summary and best-effort snapshot.
+    const failures = [...consistencyIssues, ...deterministicIssues];
+    if (failures.length || reviewFailed) {
+      const prior = state.reviewResult;
+      const issues = Array.isArray(prior.issues) ? prior.issues : [];
+      state.reviewResult = {
+        ...prior,
+        passed: false,
+        overall_pass: false,
+        issues: [...issues, ...failures.map((description) => ({
+          severity: "blocker", scope: "output", description,
+        }))],
+      };
     }
-    return saved;
+    this.saveReviewIfPresent(state);
+    const saved = this.actionSave(state);
+    if (!saved || failures.length || reviewFailed || state.runStatus !== "running") return false;
+    state.stores.execution.setPersistStatus("final_saved");
+    return true;
   }
 
   findDeterministicQualityGateIssues(state: WorkflowState): string[] {

@@ -3,6 +3,18 @@ import { validateReview } from "../src/shared/reviewValidator.js";
 import type { ReviewValidationResult } from "../src/shared/reviewValidator.js";
 
 describe("validateReview", () => {
+  it.each([
+    ["functions", "id", "FUN_BOOK"],
+    ["functions", "displayId", "F001"],
+    ["constraints", "displayId", "C001"],
+    ["exceptions", "id", "EXC_LIMIT"],
+  ])("rejects reused %s.%s within the same collection", (kind, field, id) => {
+    const records = [{ [field]: id, name: "借阅" }, { [field]: id, name: "归还" }];
+    const result = validateReview({ [kind]: records }, "", "");
+    expect(result.passed).toBe(false);
+    expect(result.checks.find((item) => item.name === "ID 唯一性")?.detail).toContain(id);
+  });
+
   it("passes when all IDs are unique, referenced, and properly covered", () => {
     const requirementJson = {
       entities: [

@@ -102,6 +102,14 @@ describe("actionSaveIfQualityGatePassed", () => {
     return state;
   }
 
+  it("keeps an unreviewed recovery snapshot partial even while the run is active", () => {
+    const service = new PersistenceService(makeDeps());
+    const state = makeWorkflowState();
+    expect(service.actionSave(state)).toBe(true);
+    expect(state.persisted).toBe(true);
+    expect(state.persistStatus).toBe("partial_saved");
+  });
+
   it("blocks final save when deterministic structural review validation fails", () => {
     const service = new PersistenceService(makeDeps());
     const state = makeWorkflowState();
