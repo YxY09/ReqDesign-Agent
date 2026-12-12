@@ -393,7 +393,7 @@ export class MultiAgentRuntime {
       }
 
       if (state.runStatus === "running") {
-        if (state.persisted) {
+        if (state.persisted && state.persistStatus === "final_saved") {
           RunManager.markCompleted(state);
         } else {
           RunManager.markPaused(state);
@@ -509,6 +509,10 @@ export class MultiAgentRuntime {
           );
           RunManager.markCompleted(state);
           return { didDispatch: true, breakLoop: true, skipFinalSave: false };
+        }
+        if (state.qualityStatus === "rejected") {
+          RunManager.markPartial(state, "final quality gate rejected delivery");
+          return { didDispatch: true, breakLoop: true, skipFinalSave: true };
         }
         return dispatched(true);
       },

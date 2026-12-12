@@ -53,30 +53,15 @@ function _checkIdUniqueness(requirementJson: Record<string, unknown>): ReviewVal
   const constraints = asArray(requirementJson["constraints"]);
   const exceptions = asArray(requirementJson["exceptions"]);
 
-  const seenIds = new Map<string, string>(); // id -> field name
+  const seenIds = new Set<string>();
   const duplicates: string[] = [];
-
-  for (const items of [
-    { label: "entities", arr: entities, idField: "id", nameField: "canonicalName" },
-    { label: "functions", arr: functions, idField: "id", nameField: "displayId" },
-    { label: "functions", arr: functions, idField: "displayId", nameField: "name" },
-    { label: "constraints", arr: constraints, idField: "id", nameField: "description" },
-    { label: "constraints", arr: constraints, idField: "displayId", nameField: "description" },
-    { label: "exceptions", arr: exceptions, idField: "id", nameField: "description" },
-    { label: "exceptions", arr: exceptions, idField: "displayId", nameField: "description" },
-  ]) {
-    for (const item of items.arr) {
-      const val = String(item[items.idField] ?? "").trim();
-      if (!val) continue;
-      const fullKey = `${items.label}.${items.idField}`;
-      if (seenIds.has(val) && seenIds.get(val) !== fullKey) {
-        // Only flag cross-category duplicates (e.g., same canonicalName on two entities)
-        // But for displayId, duplicates within same category are also flagged
-        if (items.idField === "displayId" || items.idField === "id") {
-          duplicates.push(`${val}`);
-        }
-      }
-      seenIds.set(val, fullKey);
+  for (const record of [...entities, ...functions, ...constraints, ...exceptions]) {
+    // Legacy data may use the same value for both names of one item.
+    const ids = new Set([record.id, record.displayId].map((id) => String(id ?? "").trim()));
+    for (const id of ids) {
+      if (!id) continue;
+      if (seenIds.has(id)) duplicates.push(id);
+      seenIds.add(id);
     }
   }
 

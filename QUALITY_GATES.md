@@ -17,7 +17,7 @@ GitHub 的 [Required quality checks](.github/workflows/quality.yml) 在拉取请
 | `npm run lint` | [ESLint](eslint.config.js) 检查 `src/` 和 `tests/`。类型名用 PascalCase，禁止调试语句、危险的动态代码求值、不可达代码、行尾空格等。源码禁止显式 `any`。 |
 | `npm test` | 全套 Vitest 通过，禁止用 `.only` 缩小测试范围。架构规则测试包含允许和拒绝的示例。 |
 | `npm run build` | TypeScript 编译成功并复制提示词。 |
-| `npm run test:cli` | 从临时目录执行构建后的 CLI。续跑已保存案例时，控制台与落盘汇总一致。缺少续跑 ID 时以失败状态退出并提示所需参数。 |
+| `npm run test:cli` | 从临时目录执行构建后的 CLI，核对设计交付、无效引用、空测试步骤、输入缺失和两种续跑场景。另验证本地模型评分规则能识别错误样本。 |
 
 `npm run check` 组合前三项，`npm run verify` 再执行构建与 CLI 验收。根目录流程面向主程序，改动 `vscode-extension/` 时另按子项目配置验证。
 
@@ -28,6 +28,11 @@ GitHub 的 [Required quality checks](.github/workflows/quality.yml) 在拉取请
 - 修复行为缺陷时，提交覆盖原问题的回归测试。修改公共接口时，覆盖旧调用和新行为。变更检查、测试断言或评分阈值时，评审者核对原有保障及替代证据。
 
 ## 生成结果如何验收
+
+以[交付规格](openspec/specs/design-delivery/spec.md)定义的行为为准。[CLI 测试](scripts/cli-acceptance.test.mjs)启动编译后的程序，使用固定的规划、生成和评审结果，实际执行任务调度、状态更新、合并、校验、保存和追溯。断言同时覆盖命令行状态、退出码、评审结论和落盘文件。图中有未定义的功能、测试步骤为空时，即使评审工具给出通过意见，最终交付也要失败。部分输出可用于排查。调用方以退出码和最终状态判断交付结果。`persisted` 只表示写过输出。
+
+当本机 Ollama 已加载本地模型时，用 `npm run eval:model` 检查[需求提取](scripts/eval-model.mjs)。默认使用 `qwen3.5:4b` 和本机 11434 端口，可用 `EVAL_MODEL` 和 `OLLAMA_PORT` 覆盖。只发送两份[合成需求](scripts/model-cases.mjs)到本机。每份运行一次，检查结构化字段中的角色、功能、实体、约束和拒绝处理。任一失败或超时返回非零值。报告在 `benchmark/results/live-*/evaluation.json`。对比时固定输入、模型摘要、采样参数和评分规则，逐条查看失败内容。模型传输使用 Ollama 本地接口，提示词和归一化使用项目的 RequirementAnalyzer。这是小样本回归，不能外推到完整设计的正确率。
+
 
 `npm run eval:offline` 选跑完整套件中的 [Runner 场景](tests/test_benchmark_v2_runner.test.ts) 和 [评分回归](tests/test_benchmark_v2_mutant_discrimination.test.ts)。运行时和评委使用可控替身。已知缺陷样本包含浅层覆盖、虚假追溯、遗漏异常、测试错位和错误设计决策。每个样本对应的主要分项应低于正常样本。
 

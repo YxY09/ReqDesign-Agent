@@ -180,15 +180,9 @@ async function main(): Promise<void> {
     `  persist status: ${state.persistStatus}`,
   ];
   if (state.latestVerdict) {
-    const verdictStatus = state.finalReviewDone
-      ? state.finalReviewPassed
-        ? "passed"
-        : state.latestVerdict.passed
-          ? "accepted_with_major_issues"
-          : "rejected"
-      : state.latestVerdict.passed
-        ? "accepted_no_blockers"
-        : "rejected";
+    const verdictStatus = state.qualityStatus === "rejected" || !state.latestVerdict.passed
+      ? "rejected"
+      : state.finalReviewPassed ? "passed" : "accepted_no_blockers";
     summaryLines.push(`  verdict: ${verdictStatus}`);
     summaryLines.push(`  review rounds: ${String(state.verdicts.length)}`);
   }
@@ -203,7 +197,10 @@ async function main(): Promise<void> {
     writeToSharedLog(line);
   }
 
-  if (!state.persisted) {
+  const reviewed = config.orchestration.skipEvaluation ||
+    (state.qualityStatus === "passed" && state.finalReviewDone && state.finalReviewPassed);
+  if (!reviewed || state.qualityStatus === "rejected" || state.runStatus !== "completed" ||
+      !state.persisted || state.persistStatus !== "final_saved") {
     process.exitCode = 1;
   }
   closeSharedLog();
