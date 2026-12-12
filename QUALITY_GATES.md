@@ -37,3 +37,13 @@ GitHub 的 [Required quality checks](.github/workflows/quality.yml) 在拉取请
 `npm run eval:offline` 选跑完整套件中的 [Runner 场景](tests/test_benchmark_v2_runner.test.ts) 和 [评分回归](tests/test_benchmark_v2_mutant_discrimination.test.ts)。运行时和评委使用可控替身。已知缺陷样本包含浅层覆盖、虚假追溯、遗漏异常、测试错位和错误设计决策。每个样本对应的主要分项应低于正常样本。
 
 改动模型、提示词或评委时，在相同的脱敏需求、模型配置、样本次数和评分版本下做变更前后对照。保留模型版本、失败样本、原始输出和分项结果。评审者对照原始需求抽查关键约束及反例。缺少真实运行时，在 PR 标明未验证项。
+
+## 自动执行与独立复验
+
+三个编程工具共用 [AGENTS.md](AGENTS.md)，Claude Code 通过 [CLAUDE.md](CLAUDE.md) 导入。新会话从仓库内启动。旧会话可能仍保留旧版指令，最终检查由 Git 和 CI 执行。
+
+- 在自己的干净 worktree 中运行一次 `npm run hooks:install`。安装器通过仓库本地的 Git 条件配置只匹配当前工作目录，拒绝覆盖现有钩子。无需更改用户全局设置。要停用时执行 `npm run hooks:remove`。
+- [推送前检查](scripts/pre-push)要求分支指向当前提交，开始和结束时工作区都干净。每次推送分支会自动运行 `npm run verify`，失败时中止推送，标签和删除分支除外。首次安装或依赖变化先执行 `npm ci`。新 worktree 需要单独启用钩子。
+- [项目检查](scripts/check-policy.mjs)验证共享入口、规格链接、验收命令和常见的跳过测试标记。它不能证明模型理解了规范。不要在不信任的代码上安装钩子或执行 npm 脚本。
+- GitHub 独立执行两项检查。`Required quality checks` 验证候选代码及当前测试。`Independent regression review` 在另一个作业里取出目标分支已有的 CLI 测试及固定输入，对新构建运行。即使候选分支删除了原断言，旧测试仍会执行。接口需要有意改变时，先交付经过评审且兼容过渡期的测试，再切换实现。
+- 机器复验覆盖既有行为。新增业务意图、真实模型效果、规则自身的改动需要审查者判断。评审者在固定 SHA 上独立尝试反例，报告触发条件、影响及证据。未解决的 PR 讨论应先处理。单人仓库没有第二个可以批准的账号，复验作业不能代替人工签字。

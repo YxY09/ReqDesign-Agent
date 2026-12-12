@@ -18,7 +18,10 @@
     "eval:model": "npm run build && node scripts/eval-model.mjs",
     "eval:offline": "vitest run tests/test_benchmark_v2_mutant_discrimination.test.ts tests/test_benchmark_v2_runner.test.ts",
     "verify": "npm run check && npm run build && npm run test:cli",
-    "check": "npm run typecheck && npm run lint && npm test",
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "hooks:remove": "node scripts/install-hooks.mjs --remove",
+    "check:policy": "node scripts/check-policy.mjs && node --test scripts/automation.test.mjs",
+    "check": "npm run check:policy && npm run typecheck && npm run lint && npm test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

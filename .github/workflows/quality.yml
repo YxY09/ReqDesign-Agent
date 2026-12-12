@@ -28,3 +28,33 @@ jobs:
         run: npm run build
       - name: Verify the compiled CLI offline
         run: npm run test:cli
+
+  contract:
+    name: Independent regression review
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Select the already accepted tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          echo "Reviewing $(git rev-parse HEAD) against $BASE_SHA"
+          git cat-file -e "$BASE_SHA^{commit}"
+          mkdir "$RUNNER_TEMP/accepted"
+          git archive "$BASE_SHA" scripts | tar -x -C "$RUNNER_TEMP/accepted"
+          git diff --stat "$BASE_SHA" HEAD -- src tests scripts prompts openspec .github
+      - run: npm ci
+      - run: npm run build
+      - name: Replay prior CLI acceptance against the candidate build
+        run: |
+          set -euo pipefail
+          ln -s "$GITHUB_WORKSPACE/dist" "$RUNNER_TEMP/accepted/dist"
+          node --test "$RUNNER_TEMP/accepted/scripts/cli-acceptance.test.mjs"
