@@ -14,7 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
   createVerdict,
@@ -31,6 +31,12 @@ import {
 import { getMemory, MemoryStore, setMemory } from "../src/memory/store.js";
 import { truncateTopicFile } from "../src/memory/helpers.js";
 import { MAX_MEMORY_FILES } from "../src/memory/constants.js";
+
+it("isolates the default test memory from the checkout", () => {
+  const root = getMemory().projectRoot;
+  expect(root).not.toBe(process.cwd());
+  expect(dirname(root)).toBe(resolve(tmpdir()));
+});
 
 // ---------------------------------------------------------------------------
 // Helpers

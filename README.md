@@ -1,6 +1,8 @@
 # ReqDesign-Agent
 
-> 多智能体 LLM 系统：把一份自然语言需求文档，自动转成结构化的需求分析、系统设计、Mermaid 图表与测试用例。
+> 从自然语言需求生成结构化分析、系统设计、Mermaid 图表与测试用例。
+
+[快速开始](#5-快速开始) · [架构](ARCHITECTURE.md) · [工程规范](ENGINEERING.md) · [验收命令](QUALITY_GATES.md) · [Agent 入口](AGENTS.md)
 
 ---
 
@@ -53,7 +55,7 @@ flowchart TD
     E --> Z[outputs/ 设计文档]
 ```
 
-> 控制链路细节见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+> 模块职责与调用关系见 [架构说明](ARCHITECTURE.md)。
 
 ---
 
@@ -191,7 +193,7 @@ reqdesign --benchmark -i benchmark/cases [benchmark 选项]
 node dist/src/main.js --benchmark --mode eval --n 3 -i benchmark/cases -o benchmark/results
 
 # 只跑一个 case
-node dist/src/main.js --benchmark --case hospital_mgmt -i benchmark/cases
+node dist/src/main.js --benchmark --case smart_campus -i benchmark/cases
 
 # 续跑最近一次
 node dist/src/main.js --benchmark --resume --benchmark-id latest -i benchmark/cases
@@ -311,10 +313,10 @@ ReqDesign-Agent/
 │   ├── benchmark/        Benchmark v2 runner / judge / resultStore
 │   └── utils/
 ├── prompts/              17 个提示词模板（.md），strategy_brain.md 为英文，其余中文
-├── tests/                78 个 vitest 测试文件
+├── tests/                Vitest 单元测试、集成测试和离线评测
 ├── examples/             示例需求文档（5 个 .md + XMLZIPFile/）
 ├── benchmark/            评测数据集与工具（cases / gold_contracts / mutants / README.md）
-├── docs/                 架构与规格文档（见第 11 节）
+├── openspec/specs/       已验收的行为规格
 ├── vscode-extension/     VS Code 扩展子项目
 ├── config.yaml           默认配置
 ├── ReqDesign.md          项目宪法（质量标准，6 章）
@@ -328,22 +330,24 @@ ReqDesign-Agent/
 
 ## 10. 开发指南
 
+使用 Node.js 22，在独立工作目录中运行 `npm ci` 和 `npm run verify`。这条路径使用离线样本，可以在没有模型密钥的环境中复现。连接模型运行设计任务时按第 5 节配置密钥。
+
 | 命令 | 作用 |
 |------|------|
 | `npm run build` | `tsc` 编译 + `node scripts/copy-assets.mjs` 复制 prompts 到 dist |
 | `npm run dev` | `tsx src/main.ts`，免编译直接跑设计模式 |
 | `npm run chat` | `tsx src/main.ts chat`，免编译直接跑交互式 UI |
-| `npm test` | `vitest run`，跑全部 78 个测试文件 |
+| `npm test` | 运行全部 Vitest 用例 |
 | `npm run test:watch` | `vitest`，watch 模式 |
-| `npm run lint` | `eslint src/` |
+| `npm run lint` | 检查主程序源码及测试的 TypeScript 规则和模块边界 |
 | `npm run typecheck` | `tsc --noEmit`，仅类型检查 |
-| `npm run check` | typecheck + lint + test 一条龙 |
+| `npm run check` | 依次运行类型检查、ESLint 和 Vitest |
+| `npm run eval:offline` | 聚焦 Benchmark 流程和评分区分能力 |
+| `npm run verify` | 执行检查、构建和编译后 CLI 验收 |
 
 测试配置（`vitest.config.ts`）：`include: tests/**/*.test.ts`，排除 `node_modules` 与 `dist`。
 
 TypeScript 配置（`tsconfig.json`）：`target: ES2022`、`module/moduleResolution: NodeNext`、`strict: true`、`outDir: dist`。
-
-> 提示：项目根有 `1`、`nul` 等历史残留空文件，可忽略，不影响构建。
 
 ---
 
@@ -352,9 +356,10 @@ TypeScript 配置（`tsconfig.json`）：`target: ES2022`、`module/moduleResolu
 | 文档 | 说明 |
 |------|------|
 | [ReqDesign.md](ReqDesign.md) | 项目宪法，定义所有产物质量标准（6 章：需求分析 / 系统设计 / 图表规范 / 测试用例 / 质量门槛 / 禁止事项） |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 深入架构文档：组件关系、策略系统、端到端流程、扩展点 |
-| [docs/specs/](docs/specs/) | 设计规格（单 Agent 多工具设计、补丁式修复设计与计划） |
-| [docs/superpowers/plans/](docs/superpowers/plans/) | 9 份历史重构与演进计划 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 组件关系、数据归属和变更入口 |
+| [ENGINEERING.md](ENGINEERING.md) | 变更风险、编码、评审、交接与发布要求 |
+| [QUALITY_GATES.md](QUALITY_GATES.md) | 本地和 CI 的检查范围、离线评测与人工验收 |
+| [Benchmark 续跑规格](openspec/specs/benchmark-resume/spec.md) | 选择失败案例、重复执行和结果一致性的验收场景 |
 | [benchmark/README.md](benchmark/README.md) | Benchmark v2 数据集、gold contract 格式、评分维度与运行方式 |
 
 ---

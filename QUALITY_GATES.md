@@ -1,15 +1,34 @@
 # 质量门禁
 
-修改代码后，从仓库根目录运行以下命令。GitHub Actions 的 `Required quality checks` 使用同一入口，并运行在 Node.js 22 上。
+在干净的独立 worktree 中使用 Node.js 22。Vitest 为每个测试文件设置[临时记忆库](tests/setup-memory.ts)，CLI 验收也在临时目录执行。直接创建运行时或 `MemoryStore` 仍可能清理指定目录中的旧记录。新增用例必须隔离真实记忆、密钥和输出。
 
 ```sh
 npm ci
-npm run check
-npm run build
+npm run verify
 ```
 
-`npm run check` 依次执行 TypeScript 类型检查、ESLint 和 Vitest。`npm run build` 验证编译和运行所需资源的复制。
+GitHub 的 [Required quality checks](.github/workflows/quality.yml) 在拉取请求上运行同样的步骤。合并前核对最新提交和目标分支。完成检查后仍需评审业务语义、设计取舍和未覆盖的风险。
 
-`src/shared/` 存放供各层复用的代码。该目录中的相对模块依赖要留在 `src/shared/` 内。ESLint 会检查导入、重导出、字面量动态导入和 TypeScript 导入类型。
+## 机器检查
 
-修复行为缺陷时，提交覆盖原问题的回归测试。修改公共接口时，覆盖现有调用方式和变更后的行为。合并前查看最新提交的检查结果。审核涉及工作流、检查规则或测试断言的改动时，确认原有保障仍然有效。
+| 命令 | 通过条件 |
+| --- | --- |
+| `npm run typecheck` | 主程序符合 [严格 TypeScript 配置](tsconfig.json)，包含未使用声明检查。测试由 Vitest 执行，测试文件不在本条编译范围内。 |
+| `npm run lint` | [ESLint](eslint.config.js) 检查 `src/` 和 `tests/`。类型名用 PascalCase，禁止调试语句、危险的动态代码求值、不可达代码、行尾空格等。源码禁止显式 `any`。 |
+| `npm test` | 全套 Vitest 通过，禁止用 `.only` 缩小测试范围。架构规则测试包含允许和拒绝的示例。 |
+| `npm run build` | TypeScript 编译成功并复制提示词。 |
+| `npm run test:cli` | 从临时目录执行构建后的 CLI。续跑已保存案例时，控制台与落盘汇总一致。缺少续跑 ID 时以失败状态退出并提示所需参数。 |
+
+`npm run check` 组合前三项，`npm run verify` 再执行构建与 CLI 验收。根目录流程面向主程序，改动 `vscode-extension/` 时另按子项目配置验证。
+
+## 模块与代码审查
+
+- `src/shared/` 内的相对导入、重导出、字面量动态导入和 TypeScript 导入类型应留在共享层。编排、工具、生成和评测模块禁止静态导入或转出交互界面和 CLI 入口。
+- 新增类型使用 PascalCase，局部变量和函数使用 camelCase。使用两个空格缩进。公共数据格式优先复用已有类型。外部输入在入口校验，错误要能定位失败操作。拒绝静默吞错、无依据的类型断言和重复实现。
+- 修复行为缺陷时，提交覆盖原问题的回归测试。修改公共接口时，覆盖旧调用和新行为。变更检查、测试断言或评分阈值时，评审者核对原有保障及替代证据。
+
+## 生成结果如何验收
+
+`npm run eval:offline` 选跑完整套件中的 [Runner 场景](tests/test_benchmark_v2_runner.test.ts) 和 [评分回归](tests/test_benchmark_v2_mutant_discrimination.test.ts)。运行时和评委使用可控替身。已知缺陷样本包含浅层覆盖、虚假追溯、遗漏异常、测试错位和错误设计决策。每个样本对应的主要分项应低于正常样本。
+
+改动模型、提示词或评委时，在相同的脱敏需求、模型配置、样本次数和评分版本下做变更前后对照。保留模型版本、失败样本、原始输出和分项结果。评审者对照原始需求抽查关键约束及反例。缺少真实运行时，在 PR 标明未验证项。
