@@ -176,13 +176,8 @@ export function findLatestBenchmarkId(baseDir: string): string | null {
  * `opts.resume === false` always returns `false` (fresh run, nothing skipped).
  * The completion set is precomputed by the caller via {@link findCompletedRuns}.
  *
- * `--only-failed` never skips: {@link resolveCaseScope} narrows execution to
- * cases listed by {@link listFailedCases}, which guarantees every completed
- * run still in scope is invalid — i.e. every completed run is a retry target,
- * not a "done" marker. Cases with any valid completed run are filtered out of
- * scope entirely, so no per-run invalid rescan is needed here. Plain
- * `--resume` (onlyFailed false) keeps skipping every completed run, valid or
- * invalid.
+ * resolveCaseScope already limits --only-failed to cases with no valid
+ * completed runs. Each completed run in that selection is a retry target.
  */
 export function shouldSkipRun(
   runId: number,

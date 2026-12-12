@@ -16,19 +16,13 @@
  * The review gate is recorded (review.json) but NOT folded into the quality
  * rubric — it is an independent signal in the v2 contract.
  *
- * Retries (--resume --only-failed) re-execute failed runs in place: each
- * re-executed run dir is quarantined under attempt_<n>/ before the new
- * attempt runs (stale artifacts can never satisfy the Layer-0 disk scan),
- * and summary rows are updated by their (case_id, run_id) key so a retried
- * run replaces — never duplicates — its earlier row.
- *
  * CLI:
  *   --mode dev|eval   --n <count>   --resume   --case <id>   --only-failed
  *
  * @module benchmark/benchmarkRunner
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import type { AgentConfig } from "../config.js";
@@ -220,10 +214,6 @@ export class BenchmarkRunnerV2 {
       const completedRuns = opts.resume
         ? findCompletedRuns(store.caseDir(caseId))
         : new Set<number>();
-      // --only-failed scoping (listFailedCases) already guarantees every
-      // completed run in scope is invalid, so shouldSkipRun never skips
-      // there — no per-run invalid rescan is needed. Plain --resume keeps
-      // skipping all completed runs.
       for (let runId = 0; runId < numRuns; runId++) {
         if (shouldSkipRun(runId, completedRuns, { ...opts, numRuns })) {
           this.logger.info(`跳过已完成 run: ${caseId}/run_${runId}`);
@@ -261,10 +251,6 @@ export class BenchmarkRunnerV2 {
    *   pipeline (runtime.run, with timeout race) → sanity gate → quality
    *   placeholder → atomic write → return canonical result.
    *
-   * A re-execution first quarantines the run dir's prior output (retry
-   * isolation, see {@link quarantinePriorAttempt}) so the Layer-0 disk scan
-   * below only ever sees the current attempt's artifacts.
-   *
    * Applies the benchmark timeout policy and writes the v2 result layout.
    */
   private async executeCase(
@@ -274,7 +260,7 @@ export class BenchmarkRunnerV2 {
     onEvent?: WorkflowEventSink,
   ): Promise<BenchmarkResult> {
     const casePath = join(this.casesDir, `${caseId}.md`);
-    const caseOutputDir = store.caseRunDir(caseId, runId);
+    const caseOutputDir = store.prepareRun(caseId, runId);
     const runtime = this.runtimeFactory(this.config);
     const timeoutSeconds = this.config.benchmark.caseTimeoutSeconds;
 
@@ -291,13 +277,6 @@ export class BenchmarkRunnerV2 {
     // (default 3600s) per case — very visible in multi-case eval runs.
     let raw: Awaited<ReturnType<RuntimeLike["run"]>>;
     try {
-      // Retry isolation FIRST: a re-executed run dir may still hold the
-      // previous attempt's artifacts (e.g. tests/test_cases.md). Left in
-      // place they would satisfy the Layer-0 disk scan below and flip a
-      // retry to valid even when the new attempt produced nothing. A
-      // quarantine failure degrades to a pipeline error → invalid run
-      // (recorded below) instead of silently reusing stale artifacts.
-      quarantinePriorAttempt(caseOutputDir);
       const runPromise = runtime.run("design", casePath, caseOutputDir);
       if (timeoutSeconds > 0) {
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -341,7 +320,7 @@ export class BenchmarkRunnerV2 {
         major_misses: [message],
         warnings: [],
       };
-      store.writeRun({ result, sanity, review, quality: result.quality });
+      store.writeRun({ outputDir: caseOutputDir, result, sanity, review, quality: result.quality });
       this.emit(onEvent, {
         kind: "benchmark_case_completed",
         message: `v2 ${caseId}/run_${runId} errored`,
@@ -411,7 +390,7 @@ export class BenchmarkRunnerV2 {
       warnings: [],
     };
 
-    store.writeRun({ result, sanity, review, quality });
+    store.writeRun({ outputDir: caseOutputDir, result, sanity, review, quality });
 
     this.emit(onEvent, {
       kind: "benchmark_case_completed",
@@ -529,62 +508,10 @@ function scanPresentArtifacts(outputDir: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// Retry isolation (module-private)
-// ---------------------------------------------------------------------------
-
-/** Directory name prefix for quarantined prior-attempt output inside a run dir. */
-const ATTEMPT_DIR_PREFIX = "attempt_";
-
-/**
- * Quarantine a re-executed run's previous output so the new attempt starts
- * from a clean dir: every top-level entry of `runDir` is MOVED into a fresh
- * `attempt_<n>/` sub-directory (n grows per prior attempt).
- *
- * Why: the Layer-0 sanity gate scans the run output dir on disk
- * ({@link scanPresentArtifacts}); without isolation, artifacts left by a
- * failed attempt (e.g. `tests/test_cases.md`) would count as present for a
- * retry that actually produced nothing and flip it to valid.
- *
- * Nothing is deleted — each prior attempt stays fully recoverable under its
- * `attempt_<n>/` dir (including its result.json). Only entries INSIDE
- * `runDir` are moved; the case dir itself is never touched.
- *
- * No-op when the dir is absent or empty (fresh run — nothing to isolate).
- */
-function quarantinePriorAttempt(runDir: string): void {
-  if (!existsSync(runDir)) return;
-  let entries: string[];
-  try {
-    entries = readdirSync(runDir);
-  } catch {
-    return;
-  }
-  if (entries.length === 0) return;
-  // Pick the first free attempt slot: attempt_1 on the first retry, attempt_2
-  // on the next, and so on (previous quarantine dirs stay in place).
-  const taken = new Set(entries);
-  let n = 1;
-  while (taken.has(`${ATTEMPT_DIR_PREFIX}${n}`)) n += 1;
-  const attemptDirName = `${ATTEMPT_DIR_PREFIX}${n}`;
-  const attemptDir = join(runDir, attemptDirName);
-  mkdirSync(attemptDir, { recursive: true });
-  for (const entry of entries) {
-    if (entry === attemptDirName) continue; // defensive: just created
-    renameSync(join(runDir, entry), join(attemptDir, entry));
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Summary helpers (module-private)
 // ---------------------------------------------------------------------------
 
-/**
- * Insert or replace the summary row for one case×run, keyed by the
- * (case_id, run_id) pair. A retried run REPLACES its earlier row — appending
- * a second row for the same pair used to leave partial/final summaries with
- * one stale invalid row plus one fresh valid row, halving eval's
- * valid_run_rate. Fresh runs (no existing row for the pair) append as before.
- */
+/** Retrying a run must not count its previous score in the aggregates. */
 function upsertEntry(summary: SummaryDocument, result: BenchmarkResult): SummaryDocument {
   const entry: SummaryEntry = {
     case_id: result.case_id,

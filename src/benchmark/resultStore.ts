@@ -14,9 +14,8 @@
  *           │   ├── sanity.json     Layer-0 sanity gate output
  *           │   ├── review.json     review-gate record (separate from quality)
  *           │   ├── quality.json    quality rubric sub-scores (judge output)
- *           │   ├── artifacts/      runtime-produced artifacts (copied in)
- *           │   └── attempt_<n>/    quarantined output of a prior (failed)
- *           │                          attempt — kept for recovery, never deleted
+ *           │   └── artifacts/      runtime-produced artifacts (copied in)
+ *           ├── run_0.attempt_1/     previous output, excluded from resume
  *           ├── run_1/ ...
  *           └── ...
  *
@@ -30,6 +29,7 @@
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
   writeFileSync,
@@ -268,6 +268,12 @@ export class ResultStore {
     return caseRunDir(this.baseDir, this.benchmarkId, caseId, runId);
   }
 
+  /** Stage retries separately so even an interrupted pipeline leaves the last result readable. */
+  prepareRun(caseId: string, runId: number): string {
+    const dir = this.caseRunDir(caseId, runId);
+    return existsSync(dir) ? mkdtempSync(`${dir}.pending_`) : dir;
+  }
+
   /** Write the run metadata.json (once, at benchmark start). */
   writeMetadata(meta: BenchmarkMetadata): void {
     const { metadata } = runFilePaths(this.baseDir, this.benchmarkId);
@@ -284,18 +290,33 @@ export class ResultStore {
    * @param quality  quality block (quality.json; judge output, or all-null)
    */
   writeRun(params: {
+    outputDir?: string;
     result: BenchmarkResult;
     sanity: SanityResult;
     review: ReviewGateRecord;
     quality: QualityScores;
   }): void {
-    const dir = this.caseRunDir(params.result.case_id, params.result.run_id);
+    const current = this.caseRunDir(params.result.case_id, params.result.run_id);
+    const dir = params.outputDir ?? current;
     mkdirSync(join(dir, RUN_FILE_NAMES.artifacts), { recursive: true });
     atomicWriteJson(join(dir, RUN_FILE_NAMES.sanity), params.sanity);
     atomicWriteJson(join(dir, RUN_FILE_NAMES.review), params.review);
     atomicWriteJson(join(dir, RUN_FILE_NAMES.quality), params.quality);
     // result.json LAST — it is the resume probe.
     atomicWriteJson(join(dir, RUN_FILE_NAMES.result), params.result);
+    if (dir === current) return;
+
+    // Only run_<n> is discoverable. Keep earlier attempts as siblings, never nested.
+    let attempt = 1;
+    while (existsSync(`${current}.attempt_${attempt}`)) attempt += 1;
+    const archive = `${current}.attempt_${attempt}`;
+    renameSync(current, archive);
+    try {
+      renameSync(dir, current);
+    } catch (error) {
+      renameSync(archive, current);
+      throw error;
+    }
   }
 
   /** Rewrite `summary.partial.json` after each run (resumable progress). */
