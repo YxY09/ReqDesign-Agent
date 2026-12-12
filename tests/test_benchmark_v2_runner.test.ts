@@ -395,6 +395,144 @@ describe("BenchmarkRunnerV2 — only-failed resume", () => {
     expect(third.calls).toEqual(["bad"]);
     expect(resultOf("bad").status).toBe("valid");
   });
+
+  it("--resume --only-failed retry replaces the old summary row (no duplicate, 100% valid)", async () => {
+    const casesDir = join(root, "cases");
+    const goldDir = join(root, "gold");
+    seedCases(casesDir, goldDir, ["bad"]);
+
+    // Pass 1 (eval, n=1): the case fails the sanity gate → one invalid row,
+    // valid_run_rate 0%.
+    const first = mixedFactory(new Set(["bad"]));
+    const runner1 = new BenchmarkRunnerV2(new AgentConfig(), casesDir, goldDir, first.factory);
+    const report1 = await runner1.run({
+      mode: "eval",
+      numRuns: 1,
+      resume: false,
+      onlyFailed: false,
+      resultsBaseDir: root,
+    });
+    const bid = report1.metadata.benchmark_id;
+    expect(report1.summary.entries).toHaveLength(1);
+    expect(report1.summary.entries[0].status).toBe("invalid");
+    expect(report1.summary.aggregates!.valid_run_rate).toBe(0);
+
+    // Pass 2: the retry now succeeds. The retried (case_id, run_id) must
+    // REPLACE its invalid row — appending a second row for the same pair
+    // left the summaries with one invalid + one valid row and halved
+    // eval's valid_run_rate to 50%.
+    const second = mixedFactory(new Set());
+    const runner2 = new BenchmarkRunnerV2(new AgentConfig(), casesDir, goldDir, second.factory);
+    const report2 = await runner2.run({
+      mode: "eval",
+      numRuns: 1,
+      resume: true,
+      onlyFailed: true,
+      resultsBaseDir: root,
+      benchmarkId: bid,
+    });
+    expect(second.calls).toEqual(["bad"]);
+    expect(report2.summary.entries).toHaveLength(1);
+    expect(report2.summary.entries[0]).toMatchObject({
+      case_id: "bad",
+      run_id: 0,
+      status: "valid",
+    });
+    expect(report2.summary.aggregates!.valid_run_rate).toBe(100);
+
+    // Both on-disk summaries carry exactly one (valid) row for bad/run_0.
+    const readSummary = (name: string): { entries: Array<{ case_id: string; run_id: number; status: string }> } =>
+      JSON.parse(readFileSync(join(root, bid, name), "utf8"));
+    for (const name of ["summary.partial.json", "summary.final.json"]) {
+      const doc = readSummary(name);
+      expect(doc.entries).toHaveLength(1);
+      expect(doc.entries[0]).toMatchObject({ case_id: "bad", run_id: 0, status: "valid" });
+    }
+
+    // Disk result flipped to valid as well.
+    const onDisk = JSON.parse(
+      readFileSync(join(root, bid, "cases", "bad", "run_0", "result.json"), "utf8"),
+    );
+    expect(onDisk.status).toBe("valid");
+  });
+
+  it("--resume --only-failed retry quarantines the prior attempt's artifacts", async () => {
+    const casesDir = join(root, "cases");
+    const goldDir = join(root, "gold");
+    seedCases(casesDir, goldDir, ["stale"]);
+
+    // Pass 1: the case fails via a dangling entity but leaves a FULL
+    // artifact set on disk — including tests/test_cases.md.
+    const first = mixedFactory(new Set(["stale"]));
+    const runner1 = new BenchmarkRunnerV2(new AgentConfig(), casesDir, goldDir, first.factory);
+    const report1 = await runner1.run({
+      mode: "dev",
+      numRuns: 1,
+      resume: false,
+      onlyFailed: false,
+      resultsBaseDir: root,
+    });
+    const bid = report1.metadata.benchmark_id;
+    const runDir = join(root, bid, "cases", "stale", "run_0");
+    expect(JSON.parse(readFileSync(join(runDir, "result.json"), "utf8")).status).toBe("invalid");
+    expect(existsSync(join(runDir, "tests", "test_cases.md"))).toBe(true);
+
+    // Pass 2: the retry produces every artifact EXCEPT tests. The stale
+    // tests/test_cases.md must NOT satisfy the Layer-0 disk scan — the retry
+    // stays invalid (it produced no tests), and the old attempt is preserved
+    // under attempt_1/ for recovery.
+    const goodState = {
+      requirementJson: { entities: [{ name: "User" }] },
+      diagrams: {
+        class_diagram: "classDiagram\n  class User",
+        activity_diagram: "flowchart TD\n  A[开始] --> B{判断}",
+        state_diagram: "stateDiagram-v2\n  [*] --> Open\n  Open --> [*]",
+      },
+      getMajorPendingTaskIds: () => [],
+      finalReviewPassed: true,
+      persisted: true,
+      qualityStatus: "passed",
+      reviewResult: {},
+    };
+    const calls: string[] = [];
+    const noTestsFactory: RuntimeFactory = () => ({
+      run: (_goal: string, inputPath: string, outputDir: string) => {
+        calls.push((inputPath.split(/[\\/]/).pop() ?? "").replace(/\.md$/i, ""));
+        writeArtifactSet(outputDir, goodState.diagrams);
+        // This attempt produced no tests — remove the freshly written dir.
+        rmSync(join(outputDir, "tests"), { recursive: true, force: true });
+        return Promise.resolve(goodState);
+      },
+      cancel: () => {},
+    });
+    const runner2 = new BenchmarkRunnerV2(new AgentConfig(), casesDir, goldDir, noTestsFactory);
+    const report2 = await runner2.run({
+      mode: "dev",
+      numRuns: 1,
+      resume: true,
+      onlyFailed: true,
+      resultsBaseDir: root,
+      benchmarkId: bid,
+    });
+
+    expect(calls).toEqual(["stale"]);
+    // The retry is INVALID: the only sanity failure is the missing tests
+    // artifact — proving the stale file no longer leaks into the scan.
+    expect(report2.summary.entries[0].status).toBe("invalid");
+    const onDisk = JSON.parse(readFileSync(join(runDir, "result.json"), "utf8"));
+    expect(onDisk.status).toBe("invalid");
+    expect(onDisk.sanity.errors.join("\n")).toContain("missing required artifact: tests");
+
+    // New attempt's output: no top-level tests dir (none was produced).
+    expect(existsSync(join(runDir, "tests"))).toBe(false);
+    // Prior attempt fully preserved under attempt_1/ (nothing deleted):
+    // both its artifacts and its invalid result.json stay recoverable.
+    expect(existsSync(join(runDir, "attempt_1", "tests", "test_cases.md"))).toBe(true);
+    const oldResult = JSON.parse(
+      readFileSync(join(runDir, "attempt_1", "result.json"), "utf8"),
+    );
+    expect(oldResult.status).toBe("invalid");
+  });
 });
 
 describe("parseBenchmarkCliArgs", () => {

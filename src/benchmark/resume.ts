@@ -90,32 +90,6 @@ export function findCompletedRuns(caseDirPath: string): Set<number> {
 }
 
 /**
- * Return the run ids whose completed result.json recorded `status: "invalid"`.
- * Complements {@link findCompletedRuns}: a *completed* run can still be a
- * *failed* run, and `--only-failed` needs the distinction so failed runs are
- * re-executed instead of skipped.
- */
-export function findInvalidRunIds(caseDirPath: string): Set<number> {
-  const invalid = new Set<number>();
-  if (!existsSync(caseDirPath)) return invalid;
-  let entries: string[];
-  try {
-    entries = readdirSync(caseDirPath);
-  } catch {
-    return invalid;
-  }
-  for (const entry of entries) {
-    const m = /^run_(\d+)$/.exec(entry);
-    if (!m) continue;
-    const result = readJsonIfExists<BenchmarkResult>(
-      join(caseDirPath, entry, RUN_FILE_NAMES.result),
-    );
-    if (result?.status === "invalid") invalid.add(Number(m[1]));
-  }
-  return invalid;
-}
-
-/**
  * Case ids under a benchmark root whose every completed run is invalid
  * (i.e. failed the sanity gate). Used by `--only-failed` to scope re-runs.
  *
@@ -202,21 +176,21 @@ export function findLatestBenchmarkId(baseDir: string): string | null {
  * `opts.resume === false` always returns `false` (fresh run, nothing skipped).
  * The completion set is precomputed by the caller via {@link findCompletedRuns}.
  *
- * `--only-failed` exists to *retry* failed runs: when `opts.onlyFailed` is
- * true, a completed-but-invalid run (listed in `invalidRuns`, precomputed via
- * {@link findInvalidRunIds}) must NOT count as done — otherwise the failed
- * case is scoped in by {@link listFailedCases} and then immediately skipped
- * again, so no retry ever happens. Plain `--resume` (onlyFailed false) keeps
- * skipping every completed run, valid or invalid.
+ * `--only-failed` never skips: {@link resolveCaseScope} narrows execution to
+ * cases listed by {@link listFailedCases}, which guarantees every completed
+ * run still in scope is invalid — i.e. every completed run is a retry target,
+ * not a "done" marker. Cases with any valid completed run are filtered out of
+ * scope entirely, so no per-run invalid rescan is needed here. Plain
+ * `--resume` (onlyFailed false) keeps skipping every completed run, valid or
+ * invalid.
  */
 export function shouldSkipRun(
   runId: number,
   completedRuns: Set<number>,
   opts: ResumeOptions,
-  invalidRuns: Set<number> = new Set(),
 ): boolean {
   if (!opts.resume) return false;
-  if (opts.onlyFailed && invalidRuns.has(runId)) return false;
+  if (opts.onlyFailed) return false;
   return completedRuns.has(runId);
 }
 

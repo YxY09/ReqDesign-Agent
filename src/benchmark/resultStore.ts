@@ -14,7 +14,9 @@
  *           │   ├── sanity.json     Layer-0 sanity gate output
  *           │   ├── review.json     review-gate record (separate from quality)
  *           │   ├── quality.json    quality rubric sub-scores (judge output)
- *           │   └── artifacts/      runtime-produced artifacts (copied in)
+ *           │   ├── artifacts/      runtime-produced artifacts (copied in)
+ *           │   └── attempt_<n>/    quarantined output of a prior (failed)
+ *           │                          attempt — kept for recovery, never deleted
  *           ├── run_1/ ...
  *           └── ...
  *
@@ -129,7 +131,11 @@ export interface BenchmarkResult {
 // Summary documents
 // ---------------------------------------------------------------------------
 
-/** One row per case×run, used in both partial and final summaries. */
+/**
+ * One row per case×run, keyed by the (case_id, run_id) pair so a retried run
+ * replaces its own row instead of adding a duplicate. Used in both partial
+ * and final summaries.
+ */
 export interface SummaryEntry {
   case_id: string;
   run_id: number;
