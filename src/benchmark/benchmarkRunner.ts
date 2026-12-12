@@ -215,15 +215,12 @@ export class BenchmarkRunnerV2 {
         ? findCompletedRuns(store.caseDir(caseId))
         : new Set<number>();
       for (let runId = 0; runId < numRuns; runId++) {
-        if (shouldSkipRun(runId, completedRuns, {
-          ...opts,
-          numRuns,
-        })) {
+        if (shouldSkipRun(runId, completedRuns, { ...opts, numRuns })) {
           this.logger.info(`跳过已完成 run: ${caseId}/run_${runId}`);
           continue;
         }
         const result = await this.executeCase(caseId, runId, store, opts.onEvent);
-        summary = appendEntry(summary, result);
+        summary = upsertEntry(summary, result);
         store.writePartialSummary(summary);
       }
     }
@@ -263,7 +260,7 @@ export class BenchmarkRunnerV2 {
     onEvent?: WorkflowEventSink,
   ): Promise<BenchmarkResult> {
     const casePath = join(this.casesDir, `${caseId}.md`);
-    const caseOutputDir = store.caseRunDir(caseId, runId);
+    const caseOutputDir = store.prepareRun(caseId, runId);
     const runtime = this.runtimeFactory(this.config);
     const timeoutSeconds = this.config.benchmark.caseTimeoutSeconds;
 
@@ -323,7 +320,7 @@ export class BenchmarkRunnerV2 {
         major_misses: [message],
         warnings: [],
       };
-      store.writeRun({ result, sanity, review, quality: result.quality });
+      store.writeRun({ outputDir: caseOutputDir, result, sanity, review, quality: result.quality });
       this.emit(onEvent, {
         kind: "benchmark_case_completed",
         message: `v2 ${caseId}/run_${runId} errored`,
@@ -393,7 +390,7 @@ export class BenchmarkRunnerV2 {
       warnings: [],
     };
 
-    store.writeRun({ result, sanity, review, quality });
+    store.writeRun({ outputDir: caseOutputDir, result, sanity, review, quality });
 
     this.emit(onEvent, {
       kind: "benchmark_case_completed",
@@ -514,7 +511,8 @@ function scanPresentArtifacts(outputDir: string): string[] {
 // Summary helpers (module-private)
 // ---------------------------------------------------------------------------
 
-function appendEntry(summary: SummaryDocument, result: BenchmarkResult): SummaryDocument {
+/** Retrying a run must not count its previous score in the aggregates. */
+function upsertEntry(summary: SummaryDocument, result: BenchmarkResult): SummaryDocument {
   const entry: SummaryEntry = {
     case_id: result.case_id,
     run_id: result.run_id,
@@ -523,7 +521,13 @@ function appendEntry(summary: SummaryDocument, result: BenchmarkResult): Summary
     review_passed: result.review_gate.passed,
     final_score: result.quality.final_score,
   };
-  return { ...summary, entries: [...summary.entries, entry] };
+  const entries = [...summary.entries];
+  const idx = entries.findIndex(
+    (e) => e.case_id === entry.case_id && e.run_id === entry.run_id,
+  );
+  if (idx === -1) entries.push(entry);
+  else entries[idx] = entry;
+  return { ...summary, entries };
 }
 
 /**

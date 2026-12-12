@@ -175,6 +175,9 @@ export function findLatestBenchmarkId(baseDir: string): string | null {
  *
  * `opts.resume === false` always returns `false` (fresh run, nothing skipped).
  * The completion set is precomputed by the caller via {@link findCompletedRuns}.
+ *
+ * resolveCaseScope already limits --only-failed to cases with no valid
+ * completed runs. Each completed run in that selection is a retry target.
  */
 export function shouldSkipRun(
   runId: number,
@@ -182,6 +185,7 @@ export function shouldSkipRun(
   opts: ResumeOptions,
 ): boolean {
   if (!opts.resume) return false;
+  if (opts.onlyFailed) return false;
   return completedRuns.has(runId);
 }
 

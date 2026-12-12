@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { AgentConfig } from "../src/config.js";
 import type { RuntimeFactory } from "../src/benchmark/runtimeContract.js";
@@ -35,7 +35,7 @@ function seedCases(casesDir: string, goldDir: string, ids: string[]): void {
  * Mirrors OutputManager's sub-dir layout (requirement/design/diagrams/tests)
  * so scanPresentArtifacts reports a complete set for a well-formed run.
  */
-function writeArtifactSet(outputDir: string, diagrams: Record<string, unknown>): void {
+function writeArtifactSet(outputDir: string, diagrams: Record<string, unknown>, omitTests = false): void {
   mkdirSync(join(outputDir, "requirement"), { recursive: true });
   writeFileSync(join(outputDir, "requirement", "analysis.json"), "{}", "utf8");
   mkdirSync(join(outputDir, "design"), { recursive: true });
@@ -46,13 +46,13 @@ function writeArtifactSet(outputDir: string, diagrams: Record<string, unknown>):
       writeFileSync(join(outputDir, "diagrams", `${name}.mmd`), String(src), "utf8");
     }
   }
+  if (omitTests) return;
   mkdirSync(join(outputDir, "tests"), { recursive: true });
   writeFileSync(join(outputDir, "tests", "test_cases.md"), "# tests", "utf8");
 }
 
-/** Build a runtime factory whose `run()` returns a fixed well-formed state. */
-function mockFactory(): { factory: RuntimeFactory; count: () => number } {
-  let n = 0;
+function mockFactory(options: { invalidCase?: string; omitTests?: boolean } = {}) {
+  const calls: string[] = [];
   const state = {
     requirementJson: { entities: [{ name: "User" }] },
     diagrams: {
@@ -67,12 +67,17 @@ function mockFactory(): { factory: RuntimeFactory; count: () => number } {
     reviewResult: {},
   };
   return {
-    count: () => n,
-    factory: () => ({
-      run: (_goal: string, _inputPath: string, outputDir: string) => {
-        n += 1;
-        writeArtifactSet(outputDir, state.diagrams);
-        return Promise.resolve(state);
+    calls,
+    count: () => calls.length,
+    factory: (): ReturnType<RuntimeFactory> => ({
+      run: (_goal: string, inputPath: string, outputDir: string) => {
+        const id = basename(inputPath, ".md");
+        calls.push(id);
+        writeArtifactSet(outputDir, state.diagrams, options.omitTests);
+        // The invalid state references an entity missing from the diagram.
+        return Promise.resolve(id === options.invalidCase
+          ? { ...state, requirementJson: { entities: [{ name: "Phantom" }] } }
+          : state);
       },
       cancel: () => {},
     }),
@@ -290,6 +295,87 @@ describe("BenchmarkRunnerV2 — resume", () => {
         benchmarkId: "latest",
       }),
     ).rejects.toThrow(/latest.*未找到/);
+  });
+});
+
+describe("BenchmarkRunnerV2 — only-failed resume", () => {
+  async function start(options: { ids?: string[]; numRuns?: number } = {}) {
+    const cases = join(root, "cases");
+    const gold = join(root, "gold");
+    seedCases(cases, gold, options.ids ?? ["bad"]);
+    const opts = {
+      mode: "eval" as const, numRuns: options.numRuns ?? 1,
+      resume: false, onlyFailed: false, resultsBaseDir: root,
+    };
+    const initial = mockFactory({ invalidCase: "bad" });
+    const runner = (factory: RuntimeFactory) => new BenchmarkRunnerV2(new AgentConfig(), cases, gold, factory);
+    const first = await runner(initial.factory).run(opts);
+    const benchmarkId = first.metadata.benchmark_id;
+    const dir = join(root, benchmarkId);
+    const read = (...parts: string[]) => JSON.parse(readFileSync(join(dir, ...parts), "utf8"));
+    const resume = async (onlyFailed: boolean, omitTests = false) => {
+      const retry = mockFactory({ omitTests });
+      const report = await runner(retry.factory).run({ ...opts, resume: true, onlyFailed, benchmarkId });
+      expect(report.metadata.benchmark_id).toBe(benchmarkId);
+      return { calls: retry.calls, summary: report.summary };
+    };
+    return { dir, read, resume, initial: initial.calls, summary: first.summary };
+  }
+
+  it("skips completed runs on plain resume and retries only failed cases on request", async () => {
+    const { read, resume, initial, summary } = await start({ ids: ["good", "bad"] });
+    expect([...initial].sort()).toEqual(["bad", "good"]);
+    const status = (id: string) => read("cases", id, "run_0", "result.json").status;
+    expect([status("bad"), status("good")]).toEqual(["invalid", "valid"]);
+    expect(summary.aggregates?.valid_run_rate).toBe(50);
+    expect((await resume(false)).calls).toEqual([]);
+
+    const retry = await resume(true);
+    expect(retry.calls).toEqual(["bad"]);
+    expect([status("bad"), status("good")]).toEqual(["valid", "valid"]);
+    expect(retry.summary.aggregates?.valid_run_rate).toBe(100);
+    expect(retry.summary.entries).toHaveLength(2);
+    for (const name of ["summary.partial.json", "summary.final.json"]) {
+      expect(read(name).entries).toEqual(retry.summary.entries);
+    }
+    expect((await resume(true)).calls).toEqual([]);
+  });
+
+  it("replaces each invalid row by case and run ID in both summaries", async () => {
+    const { read, resume, summary } = await start({ numRuns: 2 });
+    expect(summary.aggregates?.valid_run_rate).toBe(0);
+    const retry = await resume(true);
+    expect(retry.calls).toEqual(["bad", "bad"]);
+    expect(retry.summary.aggregates?.valid_run_rate).toBe(100);
+    expect(retry.summary.entries).toMatchObject([
+      { case_id: "bad", run_id: 0, status: "valid" },
+      { case_id: "bad", run_id: 1, status: "valid" },
+    ]);
+    for (const name of ["summary.partial.json", "summary.final.json"]) {
+      expect(read(name).entries).toEqual(retry.summary.entries);
+    }
+  });
+
+  it("does not count a previous test artifact and keeps successive attempts recoverable", async () => {
+    const { dir, read, resume } = await start();
+    const caseDir = join(dir, "cases", "bad");
+    const original = read("cases", "bad", "run_0", "result.json");
+    expect(original.status).toBe("invalid");
+    expect(existsSync(join(caseDir, "run_0", "tests", "test_cases.md"))).toBe(true);
+
+    const missing = await resume(true, true);
+    expect(missing.calls).toEqual(["bad"]);
+    expect(missing.summary.entries).toMatchObject([{ status: "invalid" }]);
+    const incomplete = read("cases", "bad", "run_0", "result.json");
+    expect(incomplete.status).toBe("invalid");
+    expect(incomplete.sanity.errors.join("\n")).toContain("missing required artifact: tests");
+    expect(existsSync(join(caseDir, "run_0", "tests"))).toBe(false);
+
+    expect((await resume(true)).summary.aggregates?.valid_run_rate).toBe(100);
+    expect(read("cases", "bad", "run_0.attempt_1", "result.json")).toEqual(original);
+    expect(existsSync(join(caseDir, "run_0.attempt_1", "tests", "test_cases.md"))).toBe(true);
+    expect(read("cases", "bad", "run_0.attempt_2", "result.json")).toEqual(incomplete);
+    expect(read("cases", "bad", "run_0", "result.json").status).toBe("valid");
   });
 });
 
